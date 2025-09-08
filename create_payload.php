@@ -1,7 +1,30 @@
 <?php
+header('Content-Type: application/json');
+header('Access-Control-Allow-Origin: *');
+header('Access-Control-Allow-Methods: POST, OPTIONS');
+header('Access-Control-Allow-Headers: Content-Type, Authorization');
+
+
+
 ini_set('display_errors', 0);
 ini_set('log_errors', 1);
 ini_set('error_log', __DIR__ . '/paypay_errors.log');
+
+
+//Preflight requests　の処理
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+    http_response_code(response_code: 200);
+    exit;
+}
+
+
+// Postリクエストのみ許可
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405); // Method Not Allowed
+    echo json_encode(['error' => 'Method Not Allowed. Use POST.']);
+    exit;
+}
+
 
 register_shutdown_function(function() {
     $error = error_get_last();
@@ -15,6 +38,62 @@ use PayPay\OpenPaymentAPI\Models\CreateQrCodePayload;
 use PayPay\OpenPaymentAPI\Models\OrderItem;
 
 require_once 'secrets.php';
+
+
+// APIKEY の検証
+$headers = getallheaders();
+$client_api_key = $headers['Authorization'] ?? $headers['authorization'] ?? '';
+// Remove "Bearer " prefix if present
+if ($client_api_key && strpos($client_api_key, 'Bearer ') === 0) {
+    $client_api_key = substr($client_api_key, 7);
+}
+
+// POST_API_KEYが定義されていない場合、500エラーを返す
+if(!defined('POST_API_KEY')) {
+    http_response_code(500); // Internal Server Error
+    echo json_encode(['status' => 'error', 'message' => 'API configuration error.']);
+    exit;
+}
+
+// APIキーが存在しない場合、400エラーを返す
+if (empty($client_api_key)) {
+    http_response_code(400);
+    echo json_encode(['status' => 'error', 'message' => 'API Key is required']);
+    exit;
+}
+
+if(!hash_equals(POST_API_KEY, $client_api_key)) {
+    http_response_code(403); // Forbidden
+    echo json_encode(['status' => 'error', 'message' => 'Invalid API Key']);
+    exit;
+}
+
+
+// POSTデータの検証
+$product_name = $_POST['product_name'] ?? null;
+if ($product_name === null || !is_string($product_name) || trim($product_name) === '') {
+    http_response_code(400);
+    echo json_encode(['status' => 'error', 'message' => 'Invalid product name']);
+    exit;
+}
+
+$quantity = $_POST['quantity'] ?? 1;
+if (!is_numeric($quantity) || $quantity <= 0) {
+    http_response_code(400);
+    echo json_encode(['status' => 'error', 'message' => 'Invalid quantity value']);
+    exit;
+}
+
+$unit_price = $_POST['price'] ?? null;
+if ($unit_price === null || !is_numeric($unit_price) || $unit_price <= 0) {
+    http_response_code(400);
+    echo json_encode(['status' => 'error', 'message' => 'Invalid unit_price value']);
+    exit;
+}
+
+$redirect_url = $_POST['redirect_url'] ?? 'https://www.google.com';
+
+
 
 try {
     $client = new Client([
@@ -30,21 +109,22 @@ try {
     $CQCPayload->setCodeType("ORDER_QR");
 
     $OrderItems = [];
+    $total_amount = $unit_price * $quantity;
     $OrderItems[] = (new OrderItem())
-        ->setName('Cake')
-        ->setQuantity(1)
-        ->setUnitPrice(['amount' => 20, 'currency' => 'JPY']);
+        ->setName($product_name)
+        ->setQuantity($quantity)
+        ->setUnitPrice(['amount' => $total_amount, 'currency' => 'JPY']);
 
     $CQCPayload->setOrderItems($OrderItems);
 
     $amount = [
-        "amount" => 1,
+        "amount" => $total_amount,
         "currency" => "JPY"
     ];
     $CQCPayload->setAmount($amount);
 
-    $CQCPayload->setRedirectType('WEB_LINK');
-    $CQCPayload->setRedirectUrl("https://www.google.com");
+    $CQCPayload->setRedirectType('APP_DEEP_LINK');
+    $CQCPayload->setRedirectUrl($redirect_url);
 
     $response = $client->code->createQRCode($CQCPayload);
 
