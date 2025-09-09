@@ -11,14 +11,14 @@ ini_set('log_errors', 1);
 ini_set('error_log', __DIR__ . '/paypay_errors.log');
 
 
-//Preflight requests　の処理
+//Preflight requests????
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(response_code: 200);
     exit;
 }
 
 
-// Postリクエストのみ許可
+// Post?????????
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405); // Method Not Allowed
     echo json_encode(['error' => 'Method Not Allowed. Use POST.']);
@@ -37,10 +37,10 @@ use PayPay\OpenPaymentAPI\Client;
 use PayPay\OpenPaymentAPI\Models\CreateQrCodePayload;
 use PayPay\OpenPaymentAPI\Models\OrderItem;
 
-require_once 'secrets.php';
+require_once __DIR__ . '/vendor/autoload.php';
+require_once __DIR__ . '/secrets.php';
 
-
-// APIKEY の検証
+// APIKEY ???
 $headers = getallheaders();
 $client_api_key = $headers['Authorization'] ?? $headers['authorization'] ?? '';
 // Remove "Bearer " prefix if present
@@ -48,14 +48,14 @@ if ($client_api_key && strpos($client_api_key, 'Bearer ') === 0) {
     $client_api_key = substr($client_api_key, 7);
 }
 
-// POST_API_KEYが定義されていない場合、500エラーを返す
+// POST_API_KEY????????????500??????
 if(!defined('POST_API_KEY')) {
     http_response_code(500); // Internal Server Error
     echo json_encode(['status' => 'error', 'message' => 'API configuration error.']);
     exit;
 }
 
-// APIキーが存在しない場合、400エラーを返す
+// API???????????400??????
 if (empty($client_api_key)) {
     http_response_code(400);
     echo json_encode(['status' => 'error', 'message' => 'API Key is required']);
@@ -69,7 +69,7 @@ if(!hash_equals(POST_API_KEY, $client_api_key)) {
 }
 
 
-// POSTデータの検証
+// POST??????
 $product_name = $_POST['product_name'] ?? null;
 if ($product_name === null || !is_string($product_name) || trim($product_name) === '') {
     http_response_code(400);
@@ -113,7 +113,7 @@ try {
     $OrderItems[] = (new OrderItem())
         ->setName($product_name)
         ->setQuantity($quantity)
-        ->setUnitPrice(['amount' => $total_amount, 'currency' => 'JPY']);
+	->setUnitPrice(['amount' => $unit_price, 'currency' => 'JPY']);
 
     $CQCPayload->setOrderItems($OrderItems);
 
@@ -135,7 +135,28 @@ try {
 
     $data = $response['data'];
 
+	if ($data) {
+    echo json_encode([
+        'status' => 'success',
+        'data' => [
+            'url' => $data['url'] ?? null,
+            'deeplink' => $data['deeplink'] ?? null,
+            'merchantPaymentId' => $merchantPaymentId
+        ]
+    ]);
+    } else {
+        http_response_code(500);
+        echo json_encode([
+            'status' => 'error',
+            'message' => 'Failed to create QR code'
+        ]);
+    }
+
 } catch (Exception $e) {
     error_log("Exception caught while creating QR code: " . $e->getMessage());
+    echo json_encode([
+            'status' => 'error',
+            'message' => $e->getMessage() ?: 'Unknown error occured.'
+        ]);
     $data = null;
 }
