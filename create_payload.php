@@ -48,25 +48,31 @@ if ($client_api_key && strpos($client_api_key, 'Bearer ') === 0) {
     $client_api_key = substr($client_api_key, 7);
 }
 
-// POST_API_KEY????????????500??????
-if(!defined('POST_API_KEY')) {
-    http_response_code(500); // Internal Server Error
-    echo json_encode(['status' => 'error', 'message' => 'API configuration error.']);
+checkAPIKey($client_api_key);
+
+
+// 1: create_payment_url
+// 2: check_payment_status
+$method = $_POST['method'] ?? 'create_payment_url';
+if ($method === 'check_payment_status') {
+    $merchantPaymentID = $_POST['merchantID'] ?? null;
+
+    if ($merchantPaymentID === null || !is_string($merchantPaymentID) || trim($merchantPaymentID) === '') {
+        http_response_code(400);
+        echo json_encode(['status' => 'error', 'message' => 'Invalid merchantPaymentID: ' . $merchantPaymentID]);
+        exit;
+    }
+
+    $client = CreateClient();
+    $response =  $client->code->getPaymentDetails($merchantPaymentID);
+    $data = $response['data'];
+    echo json_encode([
+        'status' => 'success',
+        'data' => $data
+    ]);
     exit;
 }
 
-// API???????????400??????
-if (empty($client_api_key)) {
-    http_response_code(400);
-    echo json_encode(['status' => 'error', 'message' => 'API Key is required']);
-    exit;
-}
-
-if(!hash_equals(POST_API_KEY, $client_api_key)) {
-    http_response_code(403); // Forbidden
-    echo json_encode(['status' => 'error', 'message' => 'Invalid API Key']);
-    exit;
-}
 
 
 // POST??????
@@ -77,7 +83,7 @@ if ($product_name === null || !is_string($product_name) || trim($product_name) =
     exit;
 }
 
-$quantity = $_POST['quantity'] ?? 1;
+$quantity = (int)($_POST['quantity'] ?? 1);
 if (!is_numeric($quantity) || $quantity <= 0) {
     http_response_code(400);
     echo json_encode(['status' => 'error', 'message' => 'Invalid quantity value']);
@@ -93,38 +99,71 @@ if ($unit_price === null || !is_numeric($unit_price) || $unit_price <= 0) {
 
 $redirect_url = $_POST['redirect_url'] ?? 'https://www.google.com';
 
-
-
 try {
-    $client = new Client([
-       'API_KEY'    => API_KEY,
-       'API_SECRET' => API_SECRET,
-       'MERCHANT_ID'=> MERCHANT_ID 
-    ], false);
+    createPaymentQRCode($product_name, $quantity, $unit_price, $redirect_url);
+} catch (Exception $e) {
+    error_log("Exception caught while creating QR code: " . $e->getMessage());
+    echo json_encode([
+            'status' => 'error',
+            'message' => $e->getMessage() ?: 'Unknown error occured.'
+        ]);
+    $data = null;
+}
 
-    $CQCPayload = new CreateQrCodePayload();
-    $merchantPaymentId = "payment-" . bin2hex(random_bytes(8));
-    $CQCPayload->setMerchantPaymentId($merchantPaymentId);
-    $CQCPayload->setRequestedAt();
-    $CQCPayload->setCodeType("ORDER_QR");
+
+
+
+
+
+
+
+
+
+function createCQCPayload($product_name, $quantity, $unit_price, $redirect_url, $merchantPaymentId) {
+    $payload = new CreateQrCodePayload();
+    $payload->setMerchantPaymentId($merchantPaymentId);
+    $payload->setRequestedAt();
+    $payload->setCodeType("ORDER_QR");
 
     $OrderItems = [];
     $total_amount = $unit_price * $quantity;
     $OrderItems[] = (new OrderItem())
         ->setName($product_name)
         ->setQuantity($quantity)
-	->setUnitPrice(['amount' => $unit_price, 'currency' => 'JPY']);
+        ->setUnitPrice(['amount' => (int)$unit_price, 'currency' => 'JPY']);
 
-    $CQCPayload->setOrderItems($OrderItems);
+    $payload->setOrderItems($OrderItems);
 
     $amount = [
-        "amount" => $total_amount,
+        "amount" => (int)$total_amount,
         "currency" => "JPY"
     ];
-    $CQCPayload->setAmount($amount);
+    $payload->setAmount($amount);
 
-    $CQCPayload->setRedirectType('APP_DEEP_LINK');
-    $CQCPayload->setRedirectUrl($redirect_url);
+    $payload->setRedirectType('APP_DEEP_LINK');
+    $payload->setRedirectUrl($redirect_url);
+
+    return $payload;
+}
+
+
+
+function createClient() {
+    return new Client([
+       'API_KEY'    => API_KEY,
+       'API_SECRET' => API_SECRET,
+       'MERCHANT_ID'=> MERCHANT_ID 
+    ], false);
+}
+
+
+
+function createPaymentQRCode($product_name, $quantity, $unit_price, $redirect_url) {
+    $client = createClient();
+
+    $merchantPaymentId = "payment-" . bin2hex(random_bytes(8));
+
+    $CQCPayload = createCQCPayload($product_name, $quantity, $unit_price, $redirect_url, $merchantPaymentId);
 
     $response = $client->code->createQRCode($CQCPayload);
 
@@ -151,12 +190,28 @@ try {
             'message' => 'Failed to create QR code'
         ]);
     }
+}
 
-} catch (Exception $e) {
-    error_log("Exception caught while creating QR code: " . $e->getMessage());
-    echo json_encode([
-            'status' => 'error',
-            'message' => $e->getMessage() ?: 'Unknown error occured.'
-        ]);
-    $data = null;
+
+function checkAPIKey($client_api_key) {
+    // POST_API_KEY????????????500??????
+    if(!defined('POST_API_KEY')) {
+        http_response_code(500); // Internal Server Error
+        echo json_encode(['status' => 'error', 'message' => 'API configuration error.']);
+        exit;
+    }
+
+    // API???????????400??????
+    if (empty($client_api_key)) {
+        http_response_code(400);
+        echo json_encode(['status' => 'error', 'message' => 'API Key is required']);
+        exit;
+    }
+
+    if(!hash_equals(POST_API_KEY, $client_api_key)) {
+        http_response_code(403); // Forbidden
+        echo json_encode(['status' => 'error', 'message' => 'Invalid API Key']);
+        exit;
+    }
+
 }
